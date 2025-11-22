@@ -1,0 +1,24 @@
+{
+  "name": "Synthexia",
+  "tagline": "Decentralized marketplace for AI-generated scientific datasets with verifiable provenance",
+  "description": "Synthexia is a decentralized service to create, verify, and trade synthetic datasets on Sei blockchain using IPFS and Verifiable LLMs, specifically designed for scientific research and AI agent interactions.",
+  "team": [
+    {
+      "name": "whyweexist"
+    }
+  ],
+  "technologies": [
+    "Next.js",
+    "React",
+    "TypeScript",
+    "Ethers.js",
+    "Wagmi",
+    "IPFS",
+    "Sei Blockchain",
+    "USDC",
+    "AI Agents",
+    "DeSci",
+    "TailwindCSS",
+    "Shadcn UI"
+  ]
+}
