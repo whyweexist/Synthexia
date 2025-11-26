@@ -126,7 +126,7 @@ export function VerificationDashboard() {
           </CardHeader>
           <CardContent>
             <p className="text-sm text-green-700 dark:text-green-400">
-              You have verifier privileges. You can verify datasets on the SynthNet platform.
+              You have verifier privileges. You can verify datasets on the Synthexia platform.
             </p>
           </CardContent>
         </Card>
