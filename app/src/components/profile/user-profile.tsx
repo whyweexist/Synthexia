@@ -232,7 +232,7 @@ export function UserProfile() {
             <CardHeader>
               <CardTitle>Recent Activity</CardTitle>
               <CardDescription>
-                Your recent actions on the SynthNet platform
+                Your recent actions on the Synthexia platform
               </CardDescription>
             </CardHeader>
             <CardContent>
