@@ -57,7 +57,7 @@ export function Navbar() {
             width={32}
             height={32}
           />
-            <span className="font-bold text-2xl">SynthNet</span>
+            <span className="font-bold text-2xl">Synthexia</span>
           </Link>
         </div>
         
