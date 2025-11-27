@@ -54,8 +54,8 @@ export function Navbar() {
           <Image
             src="/logo.png"
             alt="Logo"
-            width={32}
-            height={32}
+            width={100}
+            height={128}
           />
             <span className="font-bold text-2xl">Synthexia</span>
           </Link>

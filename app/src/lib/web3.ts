@@ -1,7 +1,7 @@
 import { ethers, Signer, Contract, BrowserProvider, JsonRpcProvider, formatUnits, parseUnits, Interface } from 'ethers';
-import FilethethicABI from '@/abi/SynthNet.json';
-import SynthNetDatasetNFTABI from '@/abi/SynthNetDatasetNFT.json';
-import SynthNetVerifierABI from '@/abi/SynthNetVerifier.json';
+import FilethethicABI from '@/abi/Synthexia.json';
+import SynthNetDatasetNFTABI from '@/abi/SynthexiaDatasetNFT.json';
+import SynthNetVerifierABI from '@/abi/SynthexiaVerifier.json';
 import USDFCABI from '@/abi/MockUSDC.json';
 import { getEnv } from '@/env.mjs';
 import { Dataset, VerificationInfo, DatasetFilterOptions, DatasetSortOptions } from './types';
