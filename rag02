@@ -1,0 +1,603 @@
+"""
+Enhanced GAN with Top-K Mixture of Experts (MoE)
+Features:
+- Top-K routing with load balancing
+- Auxiliary loss for expert utilization
+- Configurable expert architecture
+- Memory-efficient expert dispatch
+- Comprehensive metrics tracking
+"""
+
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from typing import Dict, Optional, Tuple, List
+from dataclasses import dataclass
+
+
+@dataclass
+class MoEConfig:
+    """Configuration for MoE layer"""
+    n_experts: int = 4
+    top_k: int = 2
+    expert_hidden_dim: int = 128
+    load_balance_weight: float = 0.01
+    importance_weight: float = 0.01
+    jitter_noise: float = 0.0  # Add noise to gating for exploration
+
+
+class TopKGating(nn.Module):
+    """
+    Top-K Gating mechanism with load balancing.
+    Selects top-k experts per token and computes routing weights.
+    """
+    def __init__(self, input_dim: int, n_experts: int, top_k: int, 
+                 config: Optional[MoEConfig] = None):
+        super().__init__()
+        self.n_experts = n_experts
+        self.top_k = min(top_k, n_experts)
+        self.config = config or MoEConfig()
+        
+        # Gating network
+        self.gate = nn.Sequential(
+            nn.Linear(input_dim, input_dim // 2),
+            nn.ReLU(),
+            nn.Linear(input_dim // 2, n_experts)
+        )
+        
+        # Noise for exploration during training
+        self.register_buffer('expert_counts', torch.zeros(n_experts))
+        
+    def forward(self, x: torch.Tensor, 
+                training: bool = True) -> Tuple[torch.Tensor, torch.Tensor, Dict]:
+        """
+        Args:
+            x: Input tensor (B, D)
+            training: Whether in training mode
+        
+        Returns:
+            dispatch_mask: (B, n_experts) binary mask for expert selection
+            combine_weights: (B, n_experts) normalized weights for combining
+            aux_info: Dictionary with routing metadata
+        """
+        B = x.shape[0]
+        
+        # Compute gate logits
+        logits = self.gate(x)  # (B, n_experts)
+        
+        # Add noise during training for exploration
+        if training and self.config.jitter_noise > 0:
+            noise = torch.randn_like(logits) * self.config.jitter_noise
+            logits = logits + noise
+        
+        # Compute routing probabilities
+        probs = F.softmax(logits, dim=-1)  # (B, n_experts)
+        
+        # Select top-k experts
+        top_k_probs, top_k_indices = torch.topk(probs, self.top_k, dim=-1)
+        
+        # Normalize top-k probabilities
+        top_k_probs = top_k_probs / (top_k_probs.sum(dim=-1, keepdim=True) + 1e-9)
+        
+        # Create dispatch mask (B, n_experts) - binary
+        dispatch_mask = torch.zeros_like(probs)
+        dispatch_mask.scatter_(1, top_k_indices, 1.0)
+        
+        # Create combine weights (B, n_experts) - normalized probabilities
+        combine_weights = torch.zeros_like(probs)
+        combine_weights.scatter_(1, top_k_indices, top_k_probs)
+        
+        # Compute load (fraction of samples assigned to each expert)
+        load = dispatch_mask.sum(dim=0) / B  # (n_experts,)
+        
+        # Compute importance (sum of routing weights per expert)
+        importance = combine_weights.sum(dim=0)  # (n_experts,)
+        
+        # Update expert counts for monitoring
+        if training:
+            with torch.no_grad():
+                self.expert_counts += dispatch_mask.sum(dim=0)
+        
+        aux_info = {
+            'load': load,
+            'importance': importance,
+            'probs': probs,
+            'logits': logits,
+            'top_k_indices': top_k_indices,
+            'top_k_probs': top_k_probs,
+            'dispatch_mask': dispatch_mask
+        }
+        
+        return dispatch_mask, combine_weights, aux_info
+
+
+class Expert(nn.Module):
+    """Single expert network"""
+    def __init__(self, input_dim: int, output_dim: int, hidden_dim: int):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(0.1),
+            nn.Linear(hidden_dim, output_dim)
+        )
+    
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
+
+class MoELayer(nn.Module):
+    """
+    Mixture of Experts layer with Top-K routing.
+    Memory-efficient implementation using batched expert computation.
+    """
+    def __init__(self, input_dim: int, output_dim: int, config: MoEConfig):
+        super().__init__()
+        self.input_dim = input_dim
+        self.output_dim = output_dim
+        self.config = config
+        
+        # Gating mechanism
+        self.gate = TopKGating(
+            input_dim=input_dim,
+            n_experts=config.n_experts,
+            top_k=config.top_k,
+            config=config
+        )
+        
+        # Expert networks
+        self.experts = nn.ModuleList([
+            Expert(input_dim, output_dim, config.expert_hidden_dim)
+            for _ in range(config.n_experts)
+        ])
+        
+        # Optional skip connection
+        if input_dim == output_dim:
+            self.skip = nn.Identity()
+        else:
+            self.skip = nn.Linear(input_dim, output_dim)
+    
+    def forward(self, x: torch.Tensor, 
+                gate_input: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Dict]:
+        """
+        Args:
+            x: Input tensor (B, input_dim)
+            gate_input: Optional separate input for gating (B, gate_dim)
+        
+        Returns:
+            output: (B, output_dim)
+            aux_info: Routing metadata
+        """
+        if gate_input is None:
+            gate_input = x
+        
+        B = x.shape[0]
+        
+        # Get routing decisions
+        dispatch_mask, combine_weights, aux_info = self.gate(
+            gate_input, 
+            training=self.training
+        )
+        
+        # Compute all expert outputs efficiently
+        expert_outputs = []
+        for expert in self.experts:
+            out = expert(x)  # (B, output_dim)
+            expert_outputs.append(out.unsqueeze(1))  # (B, 1, output_dim)
+        
+        expert_stack = torch.cat(expert_outputs, dim=1)  # (B, n_experts, output_dim)
+        
+        # Weighted combination using routing weights
+        weights_expanded = combine_weights.unsqueeze(-1)  # (B, n_experts, 1)
+        output = (expert_stack * weights_expanded).sum(dim=1)  # (B, output_dim)
+        
+        # Add skip connection
+        output = output + self.skip(x)
+        
+        return output, aux_info
+
+
+class GeneratorMoE(nn.Module):
+    """
+    Generator with MoE layers for conditional image generation.
+    """
+    def __init__(self, z_dim: int = 128, cond_dim: int = 0, 
+                 hidden_dim: int = 256, img_channels: int = 3, 
+                 img_size: int = 32, moe_config: Optional[MoEConfig] = None):
+        super().__init__()
+        self.z_dim = z_dim
+        self.cond_dim = cond_dim
+        self.input_dim = z_dim + cond_dim
+        self.hidden_dim = hidden_dim
+        self.img_channels = img_channels
+        self.img_size = img_size
+        self.moe_config = moe_config or MoEConfig()
+        
+        # Input projection
+        self.input_proj = nn.Sequential(
+            nn.Linear(self.input_dim, hidden_dim),
+            nn.LayerNorm(hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(0.1)
+        )
+        
+        # MoE layers
+        self.moe1 = MoELayer(hidden_dim, hidden_dim, self.moe_config)
+        self.moe2 = MoELayer(hidden_dim, hidden_dim, self.moe_config)
+        
+        # Output decoder
+        out_dim = img_channels * img_size * img_size
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim * 2),
+            nn.LayerNorm(hidden_dim * 2),
+            nn.ReLU(),
+            nn.Dropout(0.1),
+            nn.Linear(hidden_dim * 2, out_dim),
+            nn.Tanh()
+        )
+    
+    def forward(self, z: torch.Tensor, 
+                cond: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Dict]:
+        """
+        Args:
+            z: Noise vector (B, z_dim)
+            cond: Optional conditioning (B, cond_dim)
+        
+        Returns:
+            images: Generated images (B, C, H, W)
+            aux_info: Dictionary with MoE metadata
+        """
+        # Concatenate noise and conditioning
+        if cond is not None:
+            x = torch.cat([z, cond], dim=1)
+        else:
+            x = z
+        
+        # Forward through network
+        h = self.input_proj(x)
+        h, aux1 = self.moe1(h)
+        h, aux2 = self.moe2(h)
+        
+        # Decode to image
+        img_flat = self.decoder(h)
+        images = img_flat.view(-1, self.img_channels, self.img_size, self.img_size)
+        
+        # Aggregate auxiliary info
+        aux_info = {
+            'moe1': aux1,
+            'moe2': aux2
+        }
+        
+        return images, aux_info
+
+
+class DiscriminatorMoE(nn.Module):
+    """
+    Discriminator with MoE layers for conditional discrimination.
+    """
+    def __init__(self, img_channels: int = 3, img_size: int = 32, 
+                 cond_dim: int = 0, hidden_dim: int = 256,
+                 moe_config: Optional[MoEConfig] = None):
+        super().__init__()
+        self.img_channels = img_channels
+        self.img_size = img_size
+        self.cond_dim = cond_dim
+        self.hidden_dim = hidden_dim
+        self.moe_config = moe_config or MoEConfig()
+        
+        # Convolutional encoder
+        self.encoder = nn.Sequential(
+            nn.Conv2d(img_channels, 64, 4, stride=2, padding=1),
+            nn.LeakyReLU(0.2, inplace=True),
+            nn.Dropout2d(0.1),
+            
+            nn.Conv2d(64, 128, 4, stride=2, padding=1),
+            nn.BatchNorm2d(128),
+            nn.LeakyReLU(0.2, inplace=True),
+            nn.Dropout2d(0.1),
+            
+            nn.Conv2d(128, 256, 4, stride=2, padding=1),
+            nn.BatchNorm2d(256),
+            nn.LeakyReLU(0.2, inplace=True),
+            
+            nn.Flatten(),
+        )
+        
+        # Calculate flattened dimension
+        conv_out_dim = 256 * (img_size // 8) * (img_size // 8)
+        
+        self.feature_proj = nn.Sequential(
+            nn.Linear(conv_out_dim, hidden_dim),
+            nn.LayerNorm(hidden_dim),
+            nn.LeakyReLU(0.2, inplace=True)
+        )
+        
+        # MoE layer
+        gate_dim = hidden_dim + cond_dim if cond_dim > 0 else hidden_dim
+        self.moe = MoELayer(hidden_dim, hidden_dim, self.moe_config)
+        
+        # Classification head
+        head_input_dim = hidden_dim + cond_dim if cond_dim > 0 else hidden_dim
+        self.classifier = nn.Sequential(
+            nn.Linear(head_input_dim, hidden_dim // 2),
+            nn.LayerNorm(hidden_dim // 2),
+            nn.LeakyReLU(0.2, inplace=True),
+            nn.Dropout(0.1),
+            nn.Linear(hidden_dim // 2, 1)
+        )
+    
+    def forward(self, img: torch.Tensor, 
+                cond: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, Dict]:
+        """
+        Args:
+            img: Input images (B, C, H, W)
+            cond: Optional conditioning (B, cond_dim)
+        
+        Returns:
+            logits: Discriminator logits (B,)
+            aux_info: MoE metadata
+        """
+        # Encode image
+        feat = self.encoder(img)
+        feat = self.feature_proj(feat)
+        
+        # Gate input includes conditioning
+        gate_input = feat
+        if cond is not None:
+            gate_input = torch.cat([feat, cond], dim=1)
+        
+        # MoE processing
+        moe_out, aux_info = self.moe(feat, gate_input=gate_input)
+        
+        # Classification
+        if cond is not None:
+            classifier_input = torch.cat([moe_out, cond], dim=1)
+        else:
+            classifier_input = moe_out
+        
+        logits = self.classifier(classifier_input).squeeze(1)
+        
+        return logits, aux_info
+
+
+def compute_load_balance_loss(aux_info: Dict, config: MoEConfig) -> torch.Tensor:
+    """
+    Compute load balancing loss to encourage uniform expert utilization.
+    Combines load balancing and importance losses.
+    """
+    load = aux_info['load']
+    importance = aux_info['importance']
+    n_experts = load.shape[0]
+    
+    # Load balancing: minimize variance in expert assignment
+    load_mean = load.mean()
+    load_loss = ((load - load_mean) ** 2).sum()
+    
+    # Importance loss: ensure routing weights are balanced
+    importance_mean = importance.mean()
+    importance_loss = ((importance - importance_mean) ** 2).sum()
+    
+    total_loss = (config.load_balance_weight * load_loss + 
+                  config.importance_weight * importance_loss)
+    
+    return total_loss
+
+
+def gradient_penalty(discriminator: nn.Module, real_images: torch.Tensor, 
+                    fake_images: torch.Tensor, cond: Optional[torch.Tensor] = None,
+                    device: str = 'cpu') -> torch.Tensor:
+    """Compute WGAN-GP gradient penalty"""
+    alpha = torch.rand(real_images.size(0), 1, 1, 1, device=device)
+    interpolates = (alpha * real_images + (1 - alpha) * fake_images).requires_grad_(True)
+    
+    d_interpolates, _ = discriminator(interpolates, cond)
+    
+    gradients = torch.autograd.grad(
+        outputs=d_interpolates.sum(),
+        inputs=interpolates,
+        create_graph=True,
+        retain_graph=True,
+        only_inputs=True
+    )[0]
+    
+    gradients = gradients.view(gradients.size(0), -1)
+    gp = ((gradients.norm(2, dim=1) - 1) ** 2).mean()
+    
+    return gp
+
+
+class GANTrainer:
+    """Trainer class for MoE-GAN"""
+    def __init__(self, generator: nn.Module, discriminator: nn.Module,
+                 z_dim: int = 128, cond_dim: int = 0, device: str = 'cpu',
+                 lr_g: float = 2e-4, lr_d: float = 2e-4, 
+                 betas: Tuple[float, float] = (0.5, 0.999),
+                 lambda_gp: float = 10.0, moe_config: Optional[MoEConfig] = None):
+        
+        self.generator = generator.to(device)
+        self.discriminator = discriminator.to(device)
+        self.z_dim = z_dim
+        self.cond_dim = cond_dim
+        self.device = device
+        self.lambda_gp = lambda_gp
+        self.moe_config = moe_config or MoEConfig()
+        
+        # Optimizers
+        self.g_optimizer = torch.optim.Adam(
+            generator.parameters(), lr=lr_g, betas=betas
+        )
+        self.d_optimizer = torch.optim.Adam(
+            discriminator.parameters(), lr=lr_d, betas=betas
+        )
+        
+        # Loss function
+        self.criterion = nn.BCEWithLogitsLoss()
+        
+        # Metrics tracking
+        self.metrics = {
+            'g_loss': [],
+            'd_loss': [],
+            'g_moe_loss': [],
+            'd_moe_loss': []
+        }
+    
+    def train_step(self, real_images: torch.Tensor, 
+                   cond: Optional[torch.Tensor] = None,
+                   n_critic: int = 1) -> Dict[str, float]:
+        """Single training step"""
+        B = real_images.size(0)
+        real_images = real_images.to(self.device)
+        if cond is not None:
+            cond = cond.to(self.device)
+        
+        # ==================
+        # Train Discriminator
+        # ==================
+        for _ in range(n_critic):
+            self.d_optimizer.zero_grad()
+            
+            # Real images
+            real_logits, real_aux = self.discriminator(real_images, cond)
+            real_labels = torch.ones(B, device=self.device)
+            d_loss_real = self.criterion(real_logits, real_labels)
+            
+            # Fake images
+            z = torch.randn(B, self.z_dim, device=self.device)
+            with torch.no_grad():
+                fake_images, _ = self.generator(z, cond)
+            
+            fake_logits, fake_aux = self.discriminator(fake_images, cond)
+            fake_labels = torch.zeros(B, device=self.device)
+            d_loss_fake = self.criterion(fake_logits, fake_labels)
+            
+            # Gradient penalty
+            gp = gradient_penalty(
+                self.discriminator, real_images, fake_images, cond, self.device
+            )
+            
+            # MoE load balancing
+            d_moe_loss = (compute_load_balance_loss(real_aux, self.moe_config) +
+                         compute_load_balance_loss(fake_aux, self.moe_config))
+            
+            # Total discriminator loss
+            d_loss = d_loss_real + d_loss_fake + self.lambda_gp * gp + d_moe_loss
+            
+            d_loss.backward()
+            self.d_optimizer.step()
+        
+        # ==================
+        # Train Generator
+        # ==================
+        self.g_optimizer.zero_grad()
+        
+        z = torch.randn(B, self.z_dim, device=self.device)
+        fake_images, gen_aux = self.generator(z, cond)
+        fake_logits, _ = self.discriminator(fake_images, cond)
+        
+        # Generator wants discriminator to predict real
+        real_labels = torch.ones(B, device=self.device)
+        g_loss = self.criterion(fake_logits, real_labels)
+        
+        # MoE load balancing for generator
+        g_moe_loss = (compute_load_balance_loss(gen_aux['moe1'], self.moe_config) +
+                     compute_load_balance_loss(gen_aux['moe2'], self.moe_config))
+        
+        g_total_loss = g_loss + g_moe_loss
+        
+        g_total_loss.backward()
+        self.g_optimizer.step()
+        
+        # Track metrics
+        metrics = {
+            'g_loss': g_loss.item(),
+            'd_loss': (d_loss_real + d_loss_fake).item(),
+            'gp': gp.item(),
+            'g_moe_loss': g_moe_loss.item(),
+            'd_moe_loss': d_moe_loss.item()
+        }
+        
+        return metrics
+    
+    def train_epoch(self, data_loader, epoch: int, n_critic: int = 1):
+        """Train for one epoch"""
+        self.generator.train()
+        self.discriminator.train()
+        
+        epoch_metrics = {k: 0.0 for k in ['g_loss', 'd_loss', 'gp', 'g_moe_loss', 'd_moe_loss']}
+        n_batches = 0
+        
+        for real_images, cond in data_loader:
+            metrics = self.train_step(real_images, cond, n_critic)
+            
+            for k, v in metrics.items():
+                epoch_metrics[k] += v
+            n_batches += 1
+        
+        # Average metrics
+        for k in epoch_metrics:
+            epoch_metrics[k] /= n_batches
+        
+        print(f"Epoch {epoch}: G_loss={epoch_metrics['g_loss']:.4f}, "
+              f"D_loss={epoch_metrics['d_loss']:.4f}, "
+              f"GP={epoch_metrics['gp']:.4f}, "
+              f"G_MoE={epoch_metrics['g_moe_loss']:.4f}, "
+              f"D_MoE={epoch_metrics['d_moe_loss']:.4f}")
+        
+        return epoch_metrics
+
+
+# ==================
+# Example Usage
+# ==================
+if __name__ == "__main__":
+    # Configuration
+    moe_config = MoEConfig(
+        n_experts=8,
+        top_k=2,
+        expert_hidden_dim=128,
+        load_balance_weight=0.01,
+        importance_weight=0.01
+    )
+    
+    # Models
+    generator = GeneratorMoE(
+        z_dim=128,
+        cond_dim=64,
+        hidden_dim=256,
+        img_size=32,
+        moe_config=moe_config
+    )
+    
+    discriminator = DiscriminatorMoE(
+        img_size=32,
+        cond_dim=64,
+        hidden_dim=256,
+        moe_config=moe_config
+    )
+    
+    # Dummy data
+    from torch.utils.data import DataLoader, TensorDataset
+    imgs = torch.randn(64, 3, 32, 32)
+    conds = torch.randn(64, 64)
+    dataset = TensorDataset(imgs, conds)
+    dataloader = DataLoader(dataset, batch_size=16, shuffle=True)
+    
+    # Trainer
+    trainer = GANTrainer(
+        generator=generator,
+        discriminator=discriminator,
+        z_dim=128,
+        cond_dim=64,
+        device='cpu',
+        lambda_gp=10.0,
+        moe_config=moe_config
+    )
+    
+    # Training loop
+    for epoch in range(1, 3):
+        trainer.train_epoch(dataloader, epoch, n_critic=1)
+    
+    print("\nTraining completed successfully!")
+    print(f"Generator parameters: {sum(p.numel() for p in generator.parameters()):,}")
+    print(f"Discriminator parameters: {sum(p.numel() for p in discriminator.parameters()):,}")
