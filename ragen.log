@@ -1,0 +1,43 @@
+2025-12-10 16:25:18 | INFO | === Streamlit app run ===
+2025-12-10 16:25:30 | INFO | === Streamlit app run ===
+2025-12-10 16:25:35 | INFO | === Streamlit app run ===
+2025-12-10 16:25:35 | INFO | RAG ranking for spec='Need synthetic iris-like flower measurements (sepal and petal dimensions) for mo...' -> top=iris, scores={iris:0.190, wine:0.000, diabetes:0.000}
+2025-12-10 16:25:35 | INFO | Request accepted | ref=iris, rows=200, features=4, upfront_locked=2.0000, tier=Basic
+2025-12-10 16:26:03 | INFO | === Streamlit app run ===
+2025-12-10 16:26:23 | INFO | === Streamlit app run ===
+2025-12-10 16:26:23 | INFO | RAG ranking for spec='Need synthetic iris-like flower measurements (sepal and petal dimensions) for mo...' -> top=iris, scores={iris:0.190, wine:0.000, diabetes:0.000}
+2025-12-10 16:26:23 | INFO | Request accepted | ref=iris, rows=200, features=4, upfront_locked=2.0000, tier=Basic
+2025-12-10 16:26:23 | INFO | === Streamlit app run ===
+2025-12-10 16:26:23 | INFO | RAG ranking for spec='Need synthetic iris-like flower measurements (sepal and petal dimensions) for mo...' -> top=iris, scores={iris:0.190, wine:0.000, diabetes:0.000}
+2025-12-10 16:26:23 | INFO | Request accepted | ref=iris, rows=200, features=4, upfront_locked=2.0000, tier=Basic
+2025-12-10 16:26:28 | INFO | === Streamlit app run ===
+2025-12-10 16:26:28 | INFO | Starting RAGen training | samples=150, features=4, cond_dim=8, epochs=200, noise_dim=16, d_model=64, n_heads=4, num_layers=2, w1=0.576
+2025-12-10 16:26:31 | INFO | RAGen training progress: epoch 40/200 | lossD=1.3484, lossG=0.7080
+2025-12-10 16:26:33 | INFO | RAGen training progress: epoch 80/200 | lossD=1.4713, lossG=0.6990
+2025-12-10 16:26:35 | INFO | RAGen training progress: epoch 120/200 | lossD=1.2953, lossG=1.0556
+2025-12-10 16:26:36 | INFO | RAGen training progress: epoch 160/200 | lossD=1.4263, lossG=0.6577
+2025-12-10 16:26:38 | INFO | RAGen training progress: epoch 200/200 | lossD=1.3593, lossG=0.8629
+2025-12-10 16:26:38 | INFO | RAGen training completed.
+2025-12-10 16:26:51 | INFO | === Streamlit app run ===
+2025-12-10 16:26:52 | INFO | Generating synthetic data | rows=200, noise_dim=16, w1=0.576, seed=42
+2025-12-10 16:26:52 | INFO | Verifier results | quality=1.000, auc=nan, mean_hist_distance=0.6264
+2025-12-10 16:26:52 | INFO | Escrow released to provider | quality=1.000, upfront=2.0000, bounty_paid=10.0000
+2025-12-10 16:26:52 | INFO | Computed fingerprint | latent_dim=3, hash=7b08e1955884...
+2025-12-10 16:58:00 | INFO | === Streamlit app run ===
+2025-12-10 16:58:23 | INFO | === Streamlit app run ===
+2025-12-10 16:58:32 | INFO | === Streamlit app run ===
+2025-12-10 16:58:32 | INFO | RAG ranking for spec='Need synthetic iris-like flower measurements (sepal and petal dimensions) for mo...' -> top=iris, scores={iris:0.190, wine:0.000, diabetes:0.000}
+2025-12-10 16:58:32 | INFO | Request accepted | ref=iris, rows=200, features=4, upfront_locked=1.6000, tier=Pro
+2025-12-10 16:58:45 | INFO | === Streamlit app run ===
+2025-12-10 16:58:45 | INFO | Starting RAGen training | samples=150, features=4, cond_dim=8, epochs=200, noise_dim=16, d_model=64, n_heads=4, num_layers=2, w1=0.576
+2025-12-10 16:58:48 | INFO | RAGen training progress: epoch 40/200 | lossD=1.3943, lossG=0.6921
+2025-12-10 16:58:50 | INFO | RAGen training progress: epoch 80/200 | lossD=1.3992, lossG=0.7207
+2025-12-10 16:58:52 | INFO | RAGen training progress: epoch 120/200 | lossD=1.8091, lossG=0.4604
+2025-12-10 16:58:54 | INFO | RAGen training progress: epoch 160/200 | lossD=1.6472, lossG=0.5930
+2025-12-10 16:58:55 | INFO | RAGen training progress: epoch 200/200 | lossD=1.3114, lossG=0.7364
+2025-12-10 16:58:55 | INFO | RAGen training completed.
+2025-12-10 16:59:06 | INFO | === Streamlit app run ===
+2025-12-10 16:59:06 | INFO | Generating synthetic data | rows=200, noise_dim=16, w1=0.576, seed=42
+2025-12-10 16:59:06 | INFO | Verifier results | quality=1.000, auc=nan, mean_hist_distance=0.6130
+2025-12-10 16:59:06 | INFO | Escrow released to provider | quality=1.000, upfront=1.6000, bounty_paid=10.0000
+2025-12-10 16:59:06 | INFO | Computed fingerprint | latent_dim=3, hash=6fd0800ddc3a...

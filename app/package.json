@@ -52,7 +52,7 @@
     "embla-carousel-react": "^8.6.0",
     "ethers": "6.14.3",
     "lucide-react": "^0.477.0",
-    "next": "14.2.13",
+    "next": "^14.2.33",
     "next-themes": "^0.4.4",
     "papaparse": "^5.5.3",
     "pino-pretty": "^13.0.0",
@@ -82,7 +82,7 @@
     "browserify-zlib": "^0.2.0",
     "crypto-browserify": "^3.12.1",
     "eslint": "^8.57.0",
-    "eslint-config-next": "14.2.13",
+    "eslint-config-next": "^16.0.8",
     "https-browserify": "^1.0.0",
     "ignore-loader": "^0.1.2",
     "os-browserify": "^0.3.0",
@@ -99,8 +99,7 @@
   "overrides": {
     "@types/react": "19.2.6",
     "@types/react-dom": "19.2.3"
-  }
-  ,
+  },
   "browser": {
     "fs": false,
     "net": false,
